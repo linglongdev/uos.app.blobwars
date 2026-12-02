@@ -1,0 +1,109 @@
+version: "1"
+
+package:
+  id: uos.app.blobwars
+  name: blobwars
+  version: 2.0.0.0
+  kind: app
+  description: |
+    Blob Wars: Metal Blob Solid is a 2D platform shooting game, the first
+    in the Blob Wars series. Take on the role of agent Bob and rescue the
+    M.I.A.s from the alien Galdov and his forces.
+
+command:
+  - /opt/apps/uos.app.blobwars/files/games/blobwars
+
+base: org.deepin.base/25.2.2
+
+sources:
+  - kind: archive
+    url: https://share.cicd.getdeepin.org/ziggy-pool/linyaps-apps-packaging-CI/25M8.top500-init.stage-1.sysRepo/blobwars_2.00.orig.tar.gz
+    digest: c406279f6cdf2aed3c6edb8d8be16efeda0217494acd525f39ee2bd3e77e4a99
+  - kind: archive
+    url: https://share.cicd.getdeepin.org/ziggy-pool/linyaps-apps-packaging-CI/25M8.top500-init.stage-1.sysRepo/blobwars_2.00-6.debian.tar.xz
+    digest: 681373cbfd0310cb848b2ab8f1b97bcfbb981005f40d03c8520394cfec2a83b4
+
+buildext:
+  apt:
+    build_depends:
+      - build-essential
+      - patch
+      - pkg-config
+      - gettext
+      - libsdl2-dev
+      - libsdl2-image-dev
+      - libsdl2-mixer-dev
+      - libsdl2-net-dev
+      - libsdl2-ttf-dev
+      - zlib1g-dev
+    depends:
+      - libsdl2-2.0-0
+      - libsdl2-image-2.0-0
+      - libsdl2-mixer-2.0-0
+      - libsdl2-net-2.0-0
+      - libsdl2-ttf-2.0-0
+      - zlib1g
+
+build: |
+  set -e
+
+  SRC=/project/linglong/sources/blobwars_2.00.orig.tar.gz/blobwars-2.00
+  DEB=/project/linglong/sources/blobwars_2.00-6.debian.tar.xz/debian
+
+  cd $SRC
+
+  # Apply the Debian patch series (build fixes for modern toolchains)
+  if [ -f $DEB/patches/series ]; then
+    while read p; do
+      [ -z "$p" ] && continue
+      echo "=== applying $p ==="
+      (cd $SRC && patch -p1 < $DEB/patches/$p) || \
+      (cd $SRC/.. && patch -p1 < $DEB/patches/$p) || \
+      (cd $SRC && patch -p0 < $DEB/patches/$p) || true
+    done < $DEB/patches/series
+  fi
+
+  APP=/opt/apps/uos.app.blobwars/files
+
+  # Point the game data/font dirs at the linglong read-only app files
+  sed -i "s|^BINDIR ?= .*|BINDIR ?= $APP/games/|" Makefile
+  sed -i "s|^DATADIR ?= .*|DATADIR ?= $APP/share/games/blobwars/|" Makefile
+  sed -i "s|^DOCDIR ?= .*|DOCDIR ?= $APP/share/doc/blobwars/|" Makefile
+  sed -i "s|^ICONDIR ?= .*|ICONDIR ?= $APP/share/icons/hicolor/|" Makefile
+  sed -i "s|^DESKTOPDIR ?= .*|DESKTOPDIR ?= $APP/share/applications/|" Makefile
+  sed -i "s|^LOCALEDIR ?= .*|LOCALEDIR ?= $APP/share/locale/|" Makefile
+
+  # Provide sane flags (avoid the -Werror failure on newer compilers)
+  export CXXFLAGS="-O2 -Wno-error"
+
+  make -j$(nproc)
+  make install
+
+  # The upstream tarball ships the game data files as mode 600, owned by
+  # the build user. The linyaps runtime runs the app as a different user,
+  # so make every file world-readable/directories traversable.
+  chmod -R a+rX $PREFIX
+
+  # The game loads data/vera.ttf relative to its data dir; the font is
+  # shipped inside the upstream source data/ directory and is installed by
+  # `make install` (via `cp -pr data`). Keep it as-is so it is self-contained.
+
+  # Desktop integration: use the app id as the desktop file name so the
+  # desktop environment matches icon/Exec correctly. Overwrite the copy
+  # placed by `make install`.
+  rm -f $APP/share/applications/blobwars.desktop
+
+  cat > $APP/share/applications/uos.app.blobwars.desktop <<'DESK'
+  [Desktop Entry]
+  Type=Application
+  Name=Blob Wars : Metal Blob Solid
+  Comment=Mission and Objective based 2D Platform Game
+  Exec=blobwars
+  Icon=blobwars
+  Categories=Game;ActionGame;
+  Keywords=game;platform;
+  DESK
+  chmod 0644 $APP/share/applications/uos.app.blobwars.desktop
+
+  echo "=== installed files ==="
+  find $PREFIX -maxdepth 6 \( -type f -o -type l \) | sort
